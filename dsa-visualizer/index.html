@@ -1,0 +1,151 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>DSA Visualizer</title>
+<style>
+  body { margin: 0; padding: 24px; background: #eef3fb; color: #17233f; font: 16px/1.5 Verdana, sans-serif; }
+  main { max-width: 760px; margin: auto; }
+  h1 { font: 700 2rem Georgia, serif; margin: 0 0 16px; }
+  .controls { display: flex; flex-wrap: wrap; gap: 12px; align-items: center; }
+  select, button, input { font: inherit; }
+  select, button { padding: 6px 12px; border: 2px solid #17233f; border-radius: 4px; background: #fff; color: inherit; }
+  button { cursor: pointer; }
+  #stage { height: 320px; margin: 16px 0; background: #fff; border: 2px solid #17233f; display: flex; align-items: flex-end; gap: 4px; padding: 12px; }
+  .bar { flex: 1; min-width: 0; background: #7c93c3; text-align: center; font-size: 12px; }
+  .bar.active { background: #f08c00; }
+  .bar.out { opacity: .25; }
+  .bar.found { background: #0b8f6a; }
+  svg { width: 100%; height: 100%; }
+  line { stroke: #7c93c3; stroke-width: 2; }
+  circle { fill: #fff; stroke: #17233f; stroke-width: 2; }
+  circle.done { fill: #f08c00; }
+  text { text-anchor: middle; dominant-baseline: central; }
+</style>
+</head>
+<body>
+<main>
+  <h1>DSA Visualizer</h1>
+  <div class="controls">
+    <select id="algo" aria-label="Algorithm">
+      <option value="bubble">Bubble sort</option>
+      <option value="merge">Merge sort</option>
+      <option value="quick">Quick sort</option>
+      <option value="binary">Binary search</option>
+      <option value="bfs">Breadth-first search</option>
+      <option value="dfs">Depth-first search</option>
+    </select>
+    <button id="start">Start</button>
+    <button id="reset">New data</button>
+    <label>Speed <input id="speed" type="range" min="1" max="10" value="5"></label>
+  </div>
+  <div id="stage"></div>
+  <p id="status" aria-live="polite"></p>
+</main>
+<script>
+const $ = id => document.getElementById(id);
+const nodes = [[300,40],[160,120],[440,120],[80,220],[230,220],[380,220],[520,220]];
+const edges = [[0,1],[0,2],[1,3],[1,4],[2,5],[2,6],[4,5]];
+let data = [], run = 0;
+
+const isGraph = () => ['bfs', 'dfs'].includes($('algo').value);
+
+function bars(active = [], note = '', lo = 0, hi = data.length - 1, found = -1) {
+  $('stage').innerHTML = data.map((v, i) =>
+    `<div class="bar${active.includes(i) ? ' active' : ''}${i < lo || i > hi ? ' out' : ''}${i === found ? ' found' : ''}" style="height:${v}%">${v}</div>`).join('');
+  $('status').textContent = note;
+}
+
+function graph(seen = [], note = '') {
+  $('stage').innerHTML = '<svg viewBox="0 0 600 270">' +
+    edges.map(([a, b]) => `<line x1="${nodes[a][0]}" y1="${nodes[a][1]}" x2="${nodes[b][0]}" y2="${nodes[b][1]}"/>`).join('') +
+    nodes.map(([x, y], i) => `<circle class="${seen.includes(i) ? 'done' : ''}" cx="${x}" cy="${y}" r="22"/><text x="${x}" y="${y}">${i}</text>`).join('') + '</svg>';
+  $('status').textContent = note;
+}
+
+function reset() {
+  run++;
+  data = Array.from({ length: 14 }, () => 10 + Math.floor(Math.random() * 90));
+  if ($('algo').value === 'binary') data.sort((a, b) => a - b);
+  isGraph() ? graph() : bars();
+}
+
+const swap = (i, j) => [data[i], data[j]] = [data[j], data[i]];
+const neighbours = n => edges.filter(e => e.includes(n)).map(([a, b]) => a === n ? b : a);
+
+const steps = {
+  *bubble() {
+    for (let end = data.length - 1; end > 0; end--)
+      for (let i = 0; i < end; i++) {
+        yield bars([i, i + 1], 'Comparing neighbours');
+        if (data[i] > data[i + 1]) swap(i, i + 1);
+      }
+  },
+  *merge(l = 0, r = data.length - 1) {
+    if (l >= r) return;
+    const m = Math.floor((l + r) / 2);
+    yield* steps.merge(l, m);
+    yield* steps.merge(m + 1, r);
+    const left = data.slice(l, m + 1), right = data.slice(m + 1, r + 1);
+    let i = 0, j = 0;
+    for (let k = l; k <= r; k++) {
+      data[k] = j >= right.length || (i < left.length && left[i] <= right[j]) ? left[i++] : right[j++];
+      yield bars([k], `Merging positions ${l} to ${r}`, l, r);
+    }
+  },
+  *quick(l = 0, r = data.length - 1) {
+    if (l >= r) return;
+    let p = l;
+    for (let i = l; i < r; i++) {
+      yield bars([i, r], `Pivot is ${data[r]}`, l, r);
+      if (data[i] < data[r]) swap(i, p++);
+    }
+    swap(p, r);
+    yield* steps.quick(l, p - 1);
+    yield* steps.quick(p + 1, r);
+  },
+  *binary() {
+    const target = data[Math.floor(Math.random() * data.length)];
+    let l = 0, r = data.length - 1;
+    while (l <= r) {
+      const m = Math.floor((l + r) / 2);
+      yield bars([m], `Looking for ${target}, checking ${data[m]}`, l, r);
+      if (data[m] === target) return bars([], `Found ${target} at position ${m}`, l, r, m);
+      data[m] < target ? l = m + 1 : r = m - 1;
+    }
+  },
+  *bfs() {
+    const queue = [0], found = new Set([0]), order = [];
+    while (queue.length) {
+      const n = queue.shift();
+      order.push(n);
+      yield graph(order, 'Visit order: ' + order.join(', '));
+      for (const next of neighbours(n))
+        if (!found.has(next)) { found.add(next); queue.push(next); }
+    }
+  },
+  *dfs(n = 0, order = []) {
+    order.push(n);
+    yield graph(order, 'Visit order: ' + order.join(', '));
+    for (const next of neighbours(n))
+      if (!order.includes(next)) yield* steps.dfs(next, order);
+  }
+};
+
+async function start() {
+  const id = ++run, name = $('algo').value;
+  for (const _ of steps[name]()) {
+    await new Promise(done => setTimeout(done, 1100 - $('speed').value * 100));
+    if (id !== run) return;
+  }
+  if (['bubble', 'merge', 'quick'].includes(name)) bars([], 'Sorted');
+}
+
+$('start').onclick = start;
+$('reset').onclick = reset;
+$('algo').onchange = reset;
+reset();
+</script>
+</body>
+</html>
